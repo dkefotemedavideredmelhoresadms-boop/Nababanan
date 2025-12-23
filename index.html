@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Base Interligada Final</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; touch-action: none; font-family: sans-serif; }
+        #menu { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100; }
+        button { padding: 15px 40px; font-size: 20px; background: #27ae60; color: white; border: none; border-radius: 8px; }
+        .ui { position: absolute; bottom: 20px; width: 100%; display: flex; justify-content: space-between; padding: 0 20px; box-sizing: border-box; pointer-events: none; z-index: 50; }
+        .ctrl { display: grid; grid-template-columns: repeat(3, 50px); gap: 5px; pointer-events: auto; }
+        .btn { width: 50px; height: 50px; background: rgba(255,255,255,0.2); border: 1px solid #fff; color: white; display: flex; align-items: center; justify-content: center; border-radius: 5px; }
+        #btnFlash { position: absolute; top: 20px; right: 20px; width: 60px; height: 60px; background: orange; border-radius: 50%; display: none; pointer-events: auto; align-items: center; justify-content: center; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="menu">
+        <h1>SISTEMA RECONSTRUÍDO</h1>
+        <p>Tudo interligado: Corredores, Salas e Iluminação.</p>
+        <button onclick="start()">INICIAR</button>
+    </div>
+
+    <div id="btnFlash">LUZ</div>
+
+    <div class="ui">
+        <div class="ctrl">
+            <div></div><div class="btn" id="fwd">↑</div><div></div>
+            <div class="btn" id="lft">←</div><div class="btn" id="bwd">↓</div><div class="btn" id="rgt">→</div>
+        </div>
+        <div class="btn" id="jmp" style="pointer-events: auto; border-radius: 50%;">PULO</div>
+    </div>
+
+    <script type="importmap"> { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } } </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        let scene, camera, renderer, player, flashMesh;
+        let move = { fwd: false, bwd: false, lft: false, rgt: false };
+        let lon = 180, lat = 0, touchX, touchY, hasFlash = false, lightOn = false;
+        const colliders = [];
+
+        // Função para criar uma sala completa (Chão, Teto e 4 Paredes)
+        function createRoom(w, h, d, x, y, z, color = 0x333333, openings = []) {
+            const group = new THREE.Group();
+            
+            // Chão e Teto
+            const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, d), new THREE.MeshPhongMaterial({color: 0x111111}));
+            floor.position.set(0, 0, 0);
+            const ceil = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, d), new THREE.MeshPhongMaterial({color: 0x111111}));
+            ceil.position.set(0, h, 0);
+            group.add(floor, ceil);
+            colliders.push(floor, ceil);
+
+            // Paredes (Norte, Sul, Leste, Oeste)
+            const wallSpecs = [
+                {w: w, h: h, d: 0.2, x: 0, z: -d/2, name: 'n'},
+                {w: w, h: h, d: 0.2, x: 0, z: d/2, name: 's'},
+                {w: 0.2, h: h, d: d, x: -w/2, z: 0, name: 'w'},
+                {w: 0.2, h: h, d: d, x: w/2, z: 0, name: 'e'}
+            ];
+
+            wallSpecs.forEach(spec => {
+                if (!openings.includes(spec.name)) {
+                    const wall = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.h, spec.d), new THREE.MeshPhongMaterial({color}));
+                    wall.position.set(spec.x, h/2, spec.z);
+                    group.add(wall);
+                    colliders.push(wall);
+                }
+            });
+
+            group.position.set(x, y, z);
+            scene.add(group);
+
+            // Adicionar uma luz no centro de cada sala
+            const light = new THREE.PointLight(0xffffff, 20, 20);
+            light.position.set(x, y + h - 0.5, z);
+            scene.add(light);
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+            scene.add(new THREE.AmbientLight(0xffffff, 0.1));
+
+            // 1. SALA INICIAL (ROSA) - Aberta nas laterais e atrás
+            createRoom(10, 4, 10, 0, 0, 0, 0x442244, ['e', 'w', 's']);
+
+            // 2. CORREDORES LATERAIS (AZUIS) - Interligados ao Salão 1
+            createRoom(10, 4, 3, -10, 0, 0, 0x222244, ['e', 'w']); // Corredor Esq
+            createRoom(10, 4, 3, 10, 0, 0, 0x222244, ['e', 'w']);  // Corredor Dir
+
+            // 3. SALÃO GRANDE 1 (ROXO) - Com Palco
+            createRoom(30, 8, 20, 0, 0, -15, 0x331133); 
+            // Palco
+            const palco = new THREE.Mesh(new THREE.BoxGeometry(12, 1, 6), new THREE.MeshPhongMaterial({color: 0x660000}));
+            palco.position.set(0, 0.5, -20);
+            scene.add(palco); colliders.push(palco);
+
+            // 4. CORREDOR ATRÁS (VERDE)
+            createRoom(4, 4, 15, 0, 0, 12.5, 0x113311, ['n', 's']);
+
+            // 5. SALÃO GRANDE 2 E MINIS SALAS (MARROM)
+            createRoom(20, 5, 20, 0, 0, 30, 0x332211, ['n']); // Salão 2
+            createRoom(6, 4, 6, -13, 0, 30, 0x221100); // Mini Sala 1
+            createRoom(6, 4, 6, 13, 0, 30, 0x221100);  // Mini Sala 2
+
+            // Mesa e Lanterna
+            const mesa = new THREE.Mesh(new THREE.BoxGeometry(3, 1, 1.5), new THREE.MeshPhongMaterial({color: 0x444444}));
+            mesa.position.set(0, 0.5, -4);
+            scene.add(mesa); colliders.push(mesa);
+            flashMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.5), new THREE.MeshPhongMaterial({color: 0xffff00}));
+            flashMesh.position.set(-1, 1.1, -4);
+            scene.add(flashMesh);
+
+            player = new THREE.Group();
+            player.position.set(0, 1.7, 0);
+            scene.add(player);
+            player.add(camera);
+
+            const spot = new THREE.SpotLight(0xffffff, 0, 30, Math.PI/6);
+            camera.add(spot);
+            spot.target.position.set(0,0,-10);
+            camera.add(spot.target);
+            flashMesh.light = spot;
+
+            controls();
+            animate();
+        }
+
+        function controls() {
+            const b = (id, k) => {
+                const el = document.getElementById(id);
+                el.ontouchstart = (e) => { e.preventDefault(); move[k] = true; };
+                el.ontouchend = () => move[k] = false;
+            };
+            b('fwd','fwd'); b('bwd','bwd'); b('lft','lft'); b('rgt','rgt');
+
+            document.getElementById('btnFlash').onclick = () => {
+                lightOn = !lightOn;
+                flashMesh.light.intensity = lightOn ? 100 : 0;
+            };
+
+            document.addEventListener('touchstart', (e) => {
+                if(e.target.id.length > 0) return;
+                touchX = e.touches[0].pageX; touchY = e.touches[0].pageY;
+                
+                if(!hasFlash && player.position.distanceTo(flashMesh.position) < 3) {
+                    hasFlash = true; flashMesh.visible = false;
+                    document.getElementById('btnFlash').style.display = 'flex';
+                }
+            });
+
+            document.addEventListener('touchmove', (e) => {
+                if(e.target.className === 'btn') return;
+                lon -= (e.touches[0].pageX - touchX) * 0.3;
+                lat -= (e.touches[0].pageY - touchY) * 0.3;
+                lat = Math.max(-85, Math.min(85, lat));
+                touchX = e.touches[0].pageX; touchY = e.touches[0].pageY;
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const phi = THREE.MathUtils.degToRad(90 - lat);
+            const theta = THREE.MathUtils.degToRad(lon);
+            const target = new THREE.Vector3();
+            target.setFromSphericalCoords(1, phi, theta);
+            camera.lookAt(player.position.clone().add(target));
+
+            const dir = new THREE.Vector3(); camera.getWorldDirection(dir); dir.y = 0; dir.normalize();
+            const side = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+            let next = player.position.clone();
+            if(move.fwd) next.addScaledVector(dir, 0.15);
+            if(move.bwd) next.addScaledVector(dir, -0.15);
+            if(move.lft) next.addScaledVector(side, 0.15);
+            if(move.rgt) next.addScaledVector(side, -0.15);
+
+            const pBB = new THREE.Box3().setFromCenterAndSize(next, new THREE.Vector3(0.7, 1.8, 0.7));
+            let hit = false;
+            for(let c of colliders) { if(pBB.intersectsBox(new THREE.Box3().setFromObject(c))) hit = true; }
+            if(!hit) player.position.copy(next);
+
+            renderer.render(scene, camera);
+        }
+
+        window.start = () => { document.getElementById('menu').style.display='none'; init(); };
+    </script>
+</body>
+</html>
